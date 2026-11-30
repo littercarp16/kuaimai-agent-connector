@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
-import { openWorkBuddyServeSession, validateWorkBuddyEndpoint, workBuddySessionKey } from './serve-acp.mjs';
+import { cleanWorkBuddyTitle, openWorkBuddyServeSession, validateWorkBuddyEndpoint, workBuddySessionKey } from './serve-acp.mjs';
+import { searchDirectoryFiles } from './workbuddy-files.mjs';
 
 export function createWorkBuddySessionList(options) {
   const { endpoint, password, workspace } = options;
@@ -7,7 +8,15 @@ export function createWorkBuddySessionList(options) {
   const bindings = new Map();
   const creating = new Map();
   const descriptor = { id: 'workbuddy', status: 'native' };
-  const capabilities = { pageContext: true, attachments: false, publishUI: false, nativeApprovals: true };
+  const capabilities = {
+    pageContext: true,
+    attachments: true,
+    workspaceFiles: true,
+    toolDetailFetch: true,
+    cancelRun: true,
+    publishUI: false,
+    nativeApprovals: true,
+  };
   async function get(path) {
     await validateWorkBuddyEndpoint(options);
     const response = await fetch(endpoint + path, {
@@ -26,7 +35,7 @@ export function createWorkBuddySessionList(options) {
     const rows = reply.data.sessions.filter(row => typeof row?.id === 'string' && /^[\w:-]{1,128}$/.test(row.id) &&
       (row.cwd === undefined || row.cwd === workspace))
       .map(row => ({ nativeId: row.id, session: {
-        id: workBuddySessionKey(row.id), title: typeof row.name === 'string' && row.name.trim() ? row.name.slice(0,160) : '未命名会话',
+        id: workBuddySessionKey(row.id), title: (typeof row.name === 'string' && cleanWorkBuddyTitle(row.name)) || '未命名会话',
         provider: 'workbuddy', projectName: basename(workspace), source: { nativeSession: true },
         updatedAt: Number.isFinite(row.updatedAt) ? Math.trunc(row.updatedAt) : 0,
         createdAt: Number.isFinite(row.createdAt) ? Math.trunc(row.createdAt) : 0,
@@ -82,7 +91,12 @@ export function createWorkBuddySessionList(options) {
     }
     const ready = entry.ready.then(async source => {
       if (closed) { if (!entry.count) await source.close(); return; }
-      watcher = source.watch(id, event, state);
+      watcher = source.watch(id, ev => {
+        if (ev?.type === 'session.title.updated' && typeof ev.data?.title === 'string' && entry.emptySession) {
+          entry.emptySession.title = ev.data.title;
+        }
+        event(ev);
+      }, state);
       await watcher.ready;
     }).catch(error => { close(); throw error; });
     return { ready, close };
@@ -118,6 +132,10 @@ export function createWorkBuddySessionList(options) {
     watch,
     readShared: (id, ...args) => current(id).readShared(id, ...args),
     sendShared: (id, ...args) => current(id).sendShared(id, ...args),
+    interruptShared: (id, ...args) => current(id).interruptShared(id, ...args),
+    readToolDetail: (id, ...args) => current(id).readToolDetail(id, ...args),
+    readGeneratedImage: (id, ...args) => current(id).readGeneratedImage(id, ...args),
+    searchWorkspaceFiles: async (id, query = '') => { current(id); return searchDirectoryFiles(workspace, query); },
     listApprovals: (id, ...args) => current(id).listApprovals(id, ...args),
     respondApproval: (id, ...args) => current(id).respondApproval(id, ...args),
     async close() {

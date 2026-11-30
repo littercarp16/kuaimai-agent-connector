@@ -194,7 +194,15 @@ export function createWorkBuddyServeManager({ directory, start = startOwnedServi
   }
   const adapter = {
     descriptor: { id: 'workbuddy', status: 'native' },
-    capabilities: { pageContext: true, attachments: false, publishUI: false, nativeApprovals: true },
+    capabilities: {
+      pageContext: true,
+      attachments: true,
+      workspaceFiles: true,
+      toolDetailFetch: true,
+      cancelRun: true,
+      publishUI: false,
+      nativeApprovals: true,
+    },
     async health() {
       const ready = instance?.running() === true;
       if (!ready && preparation.phase === 'ready') update('failed', 'WorkBuddy 本机服务已断开，请重新准备会话。');
@@ -205,6 +213,10 @@ export function createWorkBuddyServeManager({ directory, start = startOwnedServi
     readShared: (...args) => source().readShared(...args),
     watch: (...args) => source().watch(...args),
     sendShared: (...args) => source().sendShared(...args),
+    interruptShared: (...args) => source().interruptShared(...args),
+    readToolDetail: (...args) => source().readToolDetail(...args),
+    readGeneratedImage: (...args) => source().readGeneratedImage(...args),
+    searchWorkspaceFiles: (...args) => source().searchWorkspaceFiles(...args),
     listApprovals: (...args) => source().listApprovals(...args),
     respondApproval: (...args) => source().respondApproval(...args),
     async close() {

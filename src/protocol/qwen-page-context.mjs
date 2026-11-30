@@ -38,22 +38,31 @@ export function qwenContinuationPrompt(prompt) {
   return prompt === prompt.trim() ? prompt : rawPrefix + prompt + end;
 }
 
+const qwenAttachmentPrefixRe = /^(?:@\[(?:file|image):[^\r\n]+\]\r?\n?)+/;
+
+export function stripQwenAttachmentPrefix(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(qwenAttachmentPrefixRe, '');
+}
+
 export function qwenUserText(text) {
-  if (!text.endsWith(end)) return text;
-  if (text.startsWith(rawPrefix)) {
-    const raw = text.slice(rawPrefix.length, -end.length);
-    return qwenContinuationPrompt(raw) === text ? raw : text;
+  if (typeof text !== 'string') return '';
+  const stripped = stripQwenAttachmentPrefix(text);
+  if (!stripped.endsWith(end)) return stripped;
+  if (stripped.startsWith(rawPrefix)) {
+    const raw = stripped.slice(rawPrefix.length, -end.length);
+    return qwenContinuationPrompt(raw) === stripped ? raw : stripped;
   }
-  const format = text.startsWith(prefix) ? [prefix, instructions] : text.startsWith(prefixV1) ? [prefixV1, instructionsV1] : null;
-  if (!format) return text;
+  const format = stripped.startsWith(prefix) ? [prefix, instructions] : stripped.startsWith(prefixV1) ? [prefixV1, instructionsV1] : null;
+  if (!format) return stripped;
   const [header, rules] = format;
   try {
-    const jsonEnd = text.indexOf('\n', header.length);
-    const page = normalizePageContext(JSON.parse(text.slice(header.length, jsonEnd)));
+    const jsonEnd = stripped.indexOf('\n', header.length);
+    const page = normalizePageContext(JSON.parse(stripped.slice(header.length, jsonEnd)));
     const bodyStart = jsonEnd + 1 + rules.length + start.length;
-    const raw = text.slice(bodyStart, -end.length);
+    const raw = stripped.slice(bodyStart, -end.length);
     // Only unwrap our exact, typed envelope; arbitrary native messages remain
     // intact even if they contain marker-like strings or JSON.
-    return page && header + JSON.stringify(page) + '\n' + rules + start + raw + end === text ? raw : text;
-  } catch { return text; }
+    return page && header + JSON.stringify(page) + '\n' + rules + start + raw + end === stripped ? raw : stripped;
+  } catch { return stripped; }
 }

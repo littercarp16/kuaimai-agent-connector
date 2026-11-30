@@ -1,16 +1,27 @@
 import {createHash} from 'node:crypto';
 import {createProjection,questionAnswer} from './shared-state.mjs';
+import {redactText} from '../tools/display-safety.mjs';
 
-export function createSharedHub({adapter,session,onChange,instructionKey,instruction}) {
+const cleanTitle=value=>redactText(String(value??''),false,{complete:true}).replace(/\s+/g,' ').trim().slice(0,100);
+
+export function createSharedHub({adapter,session,onChange,onSessionChange,instructionKey,instruction}) {
   const projection=createProjection(session.id),members=new Set(),requests=new Map(),questionRequests=new Map(),approvalRequests=new Map();
   let watcher=null,retry=null,closed=false,flushTimer=null,transport='connecting',epoch=0,installation=null,closing=null,textTimer=null,textBusy=false,textDirty=false;
   const deferredText=new Set(),partKey=event=>event.data?.assistantMessageID+':'+event.data?.ordinal;
   function flush(){clearTimeout(flushTimer);flushTimer=null;if(!closed)onChange();}
   function changed(immediate=false){if(immediate){flush();return;}if(!flushTimer){flushTimer=setTimeout(flush,35);flushTimer.unref?.();}}
+  function applyTitle(raw,notify=true){
+    const next=cleanTitle(raw);
+    if(!next||next===session.title)return false;
+    session.title=next;
+    if(notify){onSessionChange?.();changed(true);}
+    return true;
+  }
   async function connect(){
     const mine=++epoch;clearTimeout(retry);watcher?.close();watcher=null;transport='connecting';deferredText.clear();let booting=true;const buffered=[];
-    await adapter.bindSession(session.id);
+    const bound=await adapter.bindSession(session.id);
     if(closed||mine!==epoch)throw Error('绑定已取消');
+    let titleUpdated=Boolean(bound?.title&&applyTitle(bound.title,false));
     watcher=adapter.watch(session.id,event=>{
       if(closed||mine!==epoch)return;
       if(['session.moved','session.deleted'].includes(event.type)){disconnected(mine);return;}
@@ -20,15 +31,19 @@ export function createSharedHub({adapter,session,onChange,instructionKey,instruc
     await watcher.ready;
     const snapshot=await adapter.readShared(session.id);
     if(closed||mine!==epoch)throw Error('初始化期间事件连接或会话范围已变化');
+    if(snapshot?.title&&applyTitle(snapshot.title,false))titleUpdated=true;
     projection.hydrate(snapshot);
     const started=new Set(buffered.filter(e=>e.type==='session.text.started').map(partKey)),ended=new Set(buffered.filter(e=>e.type==='session.text.ended').map(partKey));
-    for(const event of buffered){const key=partKey(event);if(event.type==='session.text.delta'&&!started.has(key)&&!ended.has(key)){deferredText.add(key);projection.accept(event,{deferText:true});}else projection.accept(event);}
+    for(const event of buffered){
+      if(event.type==='session.title.updated'){if(applyTitle(event.data?.title,false))titleUpdated=true;continue;}
+      const key=partKey(event);if(event.type==='session.text.delta'&&!started.has(key)&&!ended.has(key)){deferredText.add(key);projection.accept(event,{deferText:true});}else projection.accept(event);
+    }
     booting=false;
-    transport='connected';changed(true);
+    transport='connected';if(titleUpdated)onSessionChange?.();changed(true);
     if(deferredText.size)scheduleText(mine);
   }
   function disconnected(mine){if(closed||mine!==epoch)return;++epoch;watcher?.close();transport='disconnected';projection.clearQuestions();projection.clearApprovals();clearTimeout(textTimer);projection.value.error='原生事件通道或会话范围发生变化，正在核验；不重新提交需求。';projection.value.status='unknown';changed(true);clearTimeout(retry);retry=setTimeout(()=>{void adapter.health().then(connect).catch(scheduleRetry);},2000);retry.unref?.();}
-  function live(event,mine){const key=partKey(event);if(event.type==='session.text.delta'&&deferredText.has(key)){if(projection.accept(event,{deferText:true}))scheduleText(mine);return;}if(['session.text.started','session.text.ended'].includes(event.type))deferredText.delete(key);if(projection.accept(event))changed(event.type.startsWith('session.execution.'));}
+  function live(event,mine){if(event.type==='session.title.updated'){applyTitle(event.data?.title,true);return;}const key=partKey(event);if(event.type==='session.text.delta'&&deferredText.has(key)){if(projection.accept(event,{deferText:true}))scheduleText(mine);return;}if(['session.text.started','session.text.ended'].includes(event.type))deferredText.delete(key);if(projection.accept(event))changed(event.type.startsWith('session.execution.'));}
   function scheduleText(mine){textDirty=true;if(textTimer||textBusy)return;textTimer=setTimeout(async()=>{textTimer=null;if(closed||mine!==epoch||!deferredText.size)return;textBusy=true;textDirty=false;try{const snapshot=await adapter.readShared(session.id);if(!closed&&mine===epoch){projection.reconcileText(snapshot,new Set(deferredText));changed();}}catch{disconnected(mine);}finally{textBusy=false;if(textDirty&&!closed&&mine===epoch)scheduleText(mine);}},75);textTimer.unref?.();}
   function scheduleRetry(){if(closed)return;transport='disconnected';changed(true);retry=setTimeout(()=>{void adapter.health().then(connect).catch(scheduleRetry);},5000);retry.unref?.();}
   async function start(){await connect();if(!closed&&adapter.installBridge){installation=Promise.resolve(adapter.installBridge(session.id,instructionKey,instruction));await installation;}}

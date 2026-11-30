@@ -6,7 +6,7 @@ const M=globalThis.KmAgentModel;
 const TERMINALS={'session.execution.succeeded':'completed','session.execution.failed':'failed','session.execution.interrupted':'interrupted'};
 const interruptionCode=(status,code)=>status==='interrupted'&&['workbuddy_unsupported_permission','workbuddy_draft_path_required','workbuddy_preview_server_unsupported'].includes(code)?code:null;
 const clamp=(value,max=14000)=>String(value??'').slice(0,max);
-const fileMeta=files=>Array.isArray(files)?files.slice(0,5).map((f,i)=>({name:clamp(f?.name||'附件'+(i+1),180),mime:clamp(f?.mime||'',70)})):[];
+const fileMeta=files=>Array.isArray(files)?files.slice(0,5).map((f,i)=>({name:clamp(f?.name||'附件'+(i+1),180),mime:clamp(f?.mime||'',120),...(typeof f?.mediaId==='string'&&/^[\w:.-]{1,140}$/.test(f.mediaId)?{mediaId:f.mediaId}:{})})):[];
 
 // Questions are public user-facing text, not tool input or private reasoning. Copy only this contract.
 const questionText=value=>redactText(value,false,{complete:true});
@@ -44,6 +44,7 @@ export function createProjection(sessionId) {
   function settleApproval(id){if(typeof id!=='string')return false;remember(settledApprovals,id);approvals.delete(id);value.approvals=[...approvals.values()];return true;}
   function clearApprovals(){approvals.clear();value.approvals=[];}
   function order(id,kind){if(!value.timeline.some(x=>x.id===id&&x.kind===kind))value.timeline.push({id,kind});value.timeline=value.timeline.slice(-140);}
+  function promoteTimeline(id,kind){value.timeline=value.timeline.filter(x=>!(x.id===id&&x.kind===kind));value.timeline.push({id,kind});value.timeline=value.timeline.slice(-140);}
   function activity(a){
     if(!/^[\w:.-]{1,140}$/.test(a.id)||!['thinking','skill','tool','phase','permission'].includes(a.kind)||!['running','completed','failed','waiting'].includes(a.status)||typeof a.label!=='string'||!a.label.trim()||a.label.length>120)throw Error('活动格式无效');
     const old=activities.get(a.id),time=Date.now(),startedAt=old?.startedAt||(Number.isFinite(a.startedAt)?a.startedAt:time),historical=a.historical===true;
@@ -89,6 +90,7 @@ export function createProjection(sessionId) {
       const key=id+':'+d.ordinal;
       parts.set(key,{id,ordinal:d.ordinal,text:clamp(event.type==='session.text.delta'?(parts.get(key)?.text||'')+(d.delta||''):d.text,180000)});
       message(id,'assistant').text=[...parts.values()].filter(p=>p.id===id).sort((a,b)=>a.ordinal-b.ordinal).map(p=>p.text).join('\n').slice(0,180000);
+      if(event.type==='session.text.updated'&&d.promote===true)promoteTimeline(id,'message');
       parseMessage(messages.get(id).text,id);
       const publicText=M.parseOutput(messages.get(id).text).text;if(event.type==='session.text.ended'||publicText.length>=24)attachPublicContext(id,publicText.split(/\n\s*\n/)[0],'assistant-public-text');
     }else if(event.type==='session.tool.input.started'){

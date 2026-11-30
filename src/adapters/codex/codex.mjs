@@ -151,6 +151,12 @@ export function createCodexAdapter({ directory = process.cwd(), sessionScope = '
   async function contextFor(id) {
     const before = get(id); await health(); check(before.capture, before); return before;
   }
+  function syncTitle(context, rawTitle) {
+    const next = publicText(rawTitle || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (!next || next === context.title) return;
+    context.title = next;
+    publish(context, makeEvent(context.capture, 'session.title.updated', { sessionID: context.id, title: next }));
+  }
   async function verify(context, signal) {
     const capture = context.capture;
     const response = await request(capture, 'thread/read', { threadId: context.nativeId, includeTurns: false }, context, signal);
@@ -158,7 +164,9 @@ export function createCodexAdapter({ directory = process.cwd(), sessionScope = '
     const valid = response?.thread?.id === context.nativeId && await inside(response.thread, capture, context.scope, context);
     check(capture, context);
     if (!valid) { invalidateContext(context, true); throw err('CODEX_SCOPE_CHANGED'); }
-    context.state.setModel(response.thread); return response.thread;
+    context.state.setModel(response.thread);
+    if (response.thread.name || response.thread.preview) syncTitle(context, response.thread.name || response.thread.preview);
+    return response.thread;
   }
   function offloadItemImage(item, context) {
     if (!context || !item || item.type !== 'imageGeneration' || typeof item.result !== 'string') return item;
@@ -297,15 +305,16 @@ export function createCodexAdapter({ directory = process.cwd(), sessionScope = '
   }
   function registerThread(id, thread, directoryScope, capture, warm) {
     check(capture);
-    const old = bound.get(id); if (old && !old.invalid && old.capture === capture) return meta(thread, directoryScope);
+    const session = meta(thread, directoryScope);
+    const old = bound.get(id); if (old && !old.invalid && old.capture === capture) { if (thread.name || thread.preview) syncTitle(old, thread.name || thread.preview); return session; }
     if (bound.size >= 32) throw err('CODEX_READ_FAILED');
-    const context = { id, nativeId: thread.id, scope: directoryScope, capture, watches: new Set(), pending: new Map(), wire: new Map(),
+    const context = { id, nativeId: thread.id, scope: directoryScope, capture, title: session.title, watches: new Set(), pending: new Map(), wire: new Map(),
       buffer: [], bufferBytes: 0, eventQueue: [], eventBytes: 0, eventsFlight: null,
       warming: false, warm, warmFlight: null, invalid: false };
     context.state = createCodexState({ sessionId: id, directory: directoryScope, now,
       makeEvent: (type, data) => makeEvent(capture, type, data), publish: event => publish(context, event) });
     context.state.setModel(thread); bound.set(id, context);
-    return meta(thread, directoryScope);
+    return session;
   }
   async function loadTurns(context, signal, initial, snapshotOrder = null) {
     const since = context.state.revision, capture = context.capture;
@@ -432,6 +441,10 @@ export function createCodexAdapter({ directory = process.cwd(), sessionScope = '
       return;
     }
     if (['thread/closed', 'thread/deleted', 'thread/archived'].includes(event.method)) { invalidateContext(context, true); return; }
+    if (event.method === 'thread/name/updated') {
+      if (typeof p.threadName === 'string' && p.threadName.trim()) syncTitle(context, p.threadName);
+      return;
+    }
     if (event.method === 'turn/started') { if (state.setTurn(p.turn)) expirePending(context); return; }
     if (event.method === 'turn/completed') { if (state.setTurn(p.turn)) expirePending(context); return; }
     if (event.method === 'thread/status/changed') {
@@ -613,6 +626,7 @@ export function createCodexAdapter({ directory = process.cwd(), sessionScope = '
           // into UNKNOWN (or waits for a long-running model turn to finish).
           const acceptedTurnId=turnId?result?.turnId:result?.turn?.id;
           if(!nativeKey(acceptedTurnId)||turnId&&acceptedTurnId!==turnId||!turnId&&!['inProgress','completed','interrupted','failed'].includes(result?.turn?.status))throw err('CODEX_RESULT_UNKNOWN');
+          if (!turnId && context.title === '未命名会话' && text.trim()) syncTitle(context, text);
           // Continue scope enforcement independently; it may disconnect the
           // reader on a real move but cannot undo a native acceptance receipt.
           void verify(context).catch(()=>{});

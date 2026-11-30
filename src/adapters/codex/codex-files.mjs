@@ -8,13 +8,20 @@ import { detailPolicy } from '../../tools/tool-details.mjs';
 export const INLINE_TEXT_MAX_BYTES = 128 * 1024;
 const PREVIEW_CHARS = 32 * 1024;
 const STAGED_PREFIX_RE = /^[0-9a-f]{16}-(.+)$/;
-const ATTACHMENT_HEADER_RE = /^【(快麦附件|工作区文件)：([^\r\n]{1,260}) \(([^)\r\n]{1,70})\)】\n/;
+const ATTACHMENT_HEADER_RE = /^【(快麦附件|工作区文件)：([^\r\n]{1,260}) \(([^)\r\n]{1,120})\)】\n/;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'coverage', '__pycache__', 'target']);
 const SUPPORTED_EXT = new Set([
   '.txt', '.md', '.csv', '.json', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx',
   '.vue', '.css', '.html', '.xml', '.yaml', '.yml', '.log',
   '.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf',
+  '.xlsx', '.xls', '.docx',
 ]);
+function binaryDocLabel(mime) {
+  if (mime === 'application/pdf') return 'PDF';
+  if (mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' || mime === 'application/vnd.ms-excel') return 'Excel';
+  if (mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'Word';
+  return '文件';
+}
 const IMAGE_MIMES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -164,7 +171,7 @@ export async function buildCodexInput({ text, uploads = [], references = [], dir
         const dir = await getUploadDir();
         const filePath = await stageBytes(dir, item.name, bytes);
         stagedPaths.push(filePath);
-        const body = `PDF 附件（${bytes.length} 字节），已保存到本地路径：${filePath}`;
+        const body = `${binaryDocLabel(mime)} 附件（${bytes.length} 字节），已保存到本地路径：${filePath}`;
         input.push({ type: 'text', text: formatAttachmentBlock('快麦附件', item.name, mime, body), text_elements: [] });
       }
     }
@@ -188,7 +195,7 @@ export async function buildCodexInput({ text, uploads = [], references = [], dir
           input.push({ type: 'text', text: formatAttachmentBlock('工作区文件', checked.rel, mime, body), text_elements: [] });
         }
       } else {
-        const body = `工作区 PDF 文件：${checked.rel}（${bytes.length} 字节）`;
+        const body = `工作区 ${binaryDocLabel(mime)} 文件：${checked.rel}（${bytes.length} 字节）`;
         input.push({ type: 'text', text: formatAttachmentBlock('工作区文件', checked.rel, mime, body), text_elements: [] });
       }
     }
