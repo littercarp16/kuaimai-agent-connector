@@ -1,0 +1,74 @@
+name: Publish npm package
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep a running publish intact and serialize releases from this repository.
+concurrency:
+  group: npm-publish
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'littercarp16/kuaimai-agent-connector' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          registry-url: https://registry.npmjs.org/
+          package-manager-cache: false
+
+      # npm >= 11.5.1 is required for Trusted Publishing.
+      - name: Install npm with OIDC support
+        run: npm install --global npm@11.11.1 --ignore-scripts --registry=https://registry.npmjs.org/
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --registry=https://registry.npmjs.org/
+
+      - name: Run tests
+        run: npm test
+
+      - name: Pack release tarball
+        id: pack
+        run: |
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/npm-pack.json"
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const [pack] = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, 'npm-pack.json'), 'utf8'));
+          const tarball = join(process.env.RUNNER_TEMP, pack.filename);
+          appendFileSync(process.env.GITHUB_OUTPUT, `tarball=${tarball}\n`);
+          console.log(`${pack.name}@${pack.version}: ${pack.entryCount} files, ${pack.size} bytes`);
+          NODE
+
+      - name: Verify installed tarball
+        env:
+          KM_NPM_TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: node --test tests/desktop/npm-runtime.test.mjs
+
+      - name: Check whether the version needs publishing
+        id: release
+        run: node scripts/check-npm-release.mjs
+
+      - name: Publish verified tarball with OIDC
+        if: steps.release.outputs.should_publish == 'true'
+        env:
+          KM_NPM_TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          npm publish "$KM_NPM_TARBALL" --ignore-scripts --access public --tag latest --registry=https://registry.npmjs.org/
+          echo 'Published the verified tarball to npm (latest).' >> "$GITHUB_STEP_SUMMARY"

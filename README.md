@@ -75,6 +75,8 @@ npm test
 npm pack --dry-run
 ```
 
+推送到 `main` 后，GitHub Actions 会自动运行测试、验证 npm tarball，并发布尚未发布的新正式版本；版本已存在则跳过发布。发布前使用 `npm version patch --no-git-tag-version` 更新版本号并提交 `package.json`、`package-lock.json`。首次需要在 npm 包设置中绑定 Trusted Publisher，配置与重试步骤见 [自动发布说明](https://github.com/littercarp16/kuaimai-agent-connector/blob/main/docs/RELEASING.md)。
+
 本地联调可从仓库根目录执行 `node ./headless.mjs connect --request '<网页生成的请求>'`。如果本机已有兼容的 npm 后台，这条命令也会复用它。要单独验证当前源码，可将 `KM_AGENT_CODE_INSTANCE_DIR` 设为当前用户新建的临时绝对目录，再执行连接请求。
 
 `src/adapters/` 实现 Agent 适配，`src/http/` 提供 HTTP/SSE 接口，`src/headless/` 管理后台进程，`web/` 提供网页 SDK。前端发布前，在本仓库运行以下命令，将包版本、SDK 和回调页同步到绫通工作区；前端连接请求使用同步后的 `code-release.json` 指定的版本。
