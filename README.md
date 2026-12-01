@@ -49,10 +49,10 @@ Windows 上的 Codex 需要安装并登录 Windows 原生 CLI。非默认安装�
 
 - **刷新原标签页**时，网页可凭有效的恢复授权重新连接。恢复授权有效期为 8 小时；恢复连接后，需要重新确认会话才能发送消息。换到新标签页、授权过期或服务重启后，重新复制连接请求。
 - **关闭网页**后，共享后台继续运行。「断开本页连接」撤销当前标签页的恢复授权。需要撤销整个网页来源的授权时，再使用下面的 `stop` 命令。
-- **检查运行状态**时，使用网页连接请求里的包版本和实际来源。来源包含协议、域名和端口，省略页面路径。以下以 `0.12.0` 和正式站为例。Windows PowerShell 可用 `npx.cmd` 执行相同命令。
+- **检查运行状态**时，使用网页连接请求里的包版本和实际来源。来源包含协议、域名和端口，省略页面路径。以下以 `0.12.1` 和正式站为例。Windows PowerShell 可用 `npx.cmd` 执行相同命令。
 
 ```sh
-npx --yes --registry=https://registry.npmjs.org/ kuaimai-agent-connector@0.12.0 status --origin https://app.ltpass.com
+npx --yes --registry=https://registry.npmjs.org/ kuaimai-agent-connector@0.12.1 status --origin https://app.ltpass.com
 ```
 
 `status` 返回共享后台的 `pid`、`version`、实际监听地址 `endpoint`、已授权来源 `origins` 和日志位置 `logging.path`。服务优先监听 `127.0.0.1:17653`，端口被占用时会在 17653–17684 内选择可用端口。连接命令返回 `reused: true` 表示已复用现有后台。
@@ -60,7 +60,7 @@ npx --yes --registry=https://registry.npmjs.org/ kuaimai-agent-connector@0.12.0 
 要撤销上述来源，在同一终端执行以下命令。其他已授权来源可继续使用；移除最后一个来源时，共享后台退出。
 
 ```sh
-npx --yes --registry=https://registry.npmjs.org/ kuaimai-agent-connector@0.12.0 stop --origin https://app.ltpass.com
+npx --yes --registry=https://registry.npmjs.org/ kuaimai-agent-connector@0.12.1 stop --origin https://app.ltpass.com
 ```
 
 macOS 的数据目录为 `~/.kuaimai-agent/code/`，Windows 为 `%USERPROFILE%\.kuaimai-agent\code\`。其中 `npm/` 存放各版本的运行包，`instances/shared/service.log` 记录共享后台日志。Windows 任务管理器的「详细信息」中，可用 `status` 返回的 PID 定位对应的 `node.exe`。[运行日志说明](https://github.com/littercarp16/kuaimai-agent-connector/blob/main/docs/LOGGING.md)
