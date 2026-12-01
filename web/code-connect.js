@@ -3,13 +3,13 @@
 (() => {
   const ports = Array.from({ length: 32 }, (_, i) => 17653 + i);
   const endpointKey = 'km-agent.code.endpoint', grantKey = 'km-agent.code.direct-grant', pendingKey = 'km-agent.code.pending';
-  const paths = new Set(['/v1/health','/v1/snapshot','/v1/events','/v1/run','/v1/stop','/v1/disconnect','/v1/reset','/v1/sessions','/v1/sources','/v1/bind','/v1/unbind','/v1/protocol','/v1/ui/ack','/v1/follow','/v1/tool/detail','/v1/files/search','/v1/session/new','/v1/questions','/v1/question/reply','/v1/question/reject','/v1/approvals','/v1/approval/reply','/v1/codex/desktop','/v1/qwen/desktop','/v1/codex/desktop/restart','/v1/qwen/desktop/ensure']);
+  const paths = new Set(['/v1/health','/v1/snapshot','/v1/events','/v1/run','/v1/stop','/v1/disconnect','/v1/reset','/v1/sessions','/v1/sources','/v1/bind','/v1/unbind','/v1/protocol','/v1/ui/ack','/v1/follow','/v1/tool/detail','/v1/media/image','/v1/files/search','/v1/session/new','/v1/questions','/v1/question/reply','/v1/question/reject','/v1/approvals','/v1/approval/reply','/v1/codex/desktop','/v1/qwen/desktop','/v1/codex/desktop/restart','/v1/qwen/desktop/ensure','/v1/opencode/prepare']);
   const code = /^[\w-]{43}$/;
   const requestTtlMs = 10 * 60 * 60 * 1000;
   const read = (storage, key) => { try { return JSON.parse(storage.getItem(key)); } catch { return null; } };
   const random = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   const validEndpoint = value => { try { const u = new URL(value); return u.origin === value && u.protocol === 'http:' && u.hostname === '127.0.0.1' && Number(u.port) >= 1024 && !u.username && !u.password; } catch { return false; } };
-  const validProvider = provider => provider === undefined || ['codex', 'qwen', 'workbuddy'].includes(provider);
+  const validProvider = provider => provider === undefined || ['codex', 'qwen', 'workbuddy', 'opencode'].includes(provider);
   const validGrant = value => value && validProvider(value.provider) && validEndpoint(value.endpoint) && typeof value.instanceId === 'string' && code.test(value.reconnectToken || '') && value.expiresAt > Date.now();
   const validPending = value => value && validProvider(value.provider) && code.test(value.state || '') && code.test(value.verifier || '') && Date.now() - value.created < requestTtlMs;
   const needsExtension = ['http://lt.com:8085', 'http://local.lt.com:8251'].includes(location.origin);
@@ -211,7 +211,7 @@
     function savedProvider() {
       const waiting = read(sessionStorage, pendingKey);
       const provider = (validPending(waiting) ? waiting : read(sessionStorage, grantKey))?.provider;
-      return ['workbuddy', 'codex', 'qwen'].includes(provider) ? provider : 'codex';
+      return ['workbuddy', 'codex', 'qwen', 'opencode'].includes(provider) ? provider : 'codex';
     }
     function close({ forget = false, discardPending = false } = {}) {
       controller?.abort(); pending = null; const current = session; session = null;

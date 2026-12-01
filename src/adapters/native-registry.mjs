@@ -15,6 +15,7 @@ export function createNativeRegistry({primary,additional=[]}={}){
   if(id.startsWith('ses_wb_')){const a=providers.get('workbuddy');if(!a||!/^ses_wb_native_[a-f0-9]{32}$/.test(id))throw Error('WorkBuddy 原生来源未知或尚未配置');return a;}
   if(id.startsWith('ses_codex_')){const a=providers.get('codex');if(!a||!/^ses_codex_[a-f0-9]{32}$/.test(id))throw Error('Codex来源未知或尚未安装适配器');return a;}
   if(id.startsWith('ses_qwen_')){const a=providers.get('qwen');if(!a||!/^ses_qwen_[a-f0-9]{32}$/.test(id))throw Error('千问办公来源未知或尚未启用');return a;}
+  if(id.startsWith('ses_oc_')){const a=providers.get('opencode');if(!a||!/^ses_oc_[a-f0-9]{32}$/.test(id))throw Error('OpenCode 来源未知或尚未启用');return a;}
   if(provider(primary)==='codex')throw Error('未知原生来源，不回退Codex');return primary;
  }
  async function healthFor(a){if(closed)return unavailable();try{const raw=await a.health(),value={ready:raw?.ready===true,version:typeof raw?.version==='string'?raw.version:null,message:String(raw?.message||'').slice(0,180)};if(!closed)health.set(a,value);return value;}catch{const value=unavailable();if(!closed)health.set(a,value);return value;}}

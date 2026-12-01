@@ -6,7 +6,7 @@
   document.getElementById('website').textContent = websiteOrigin || '';
   const parent = window.opener, requests = new Map(); let state = relayId, token = '', connecting = false, closed = false, epoch = 0, releasing = Promise.resolve();
   const reconnectKey = 'km-agent.reconnect.' + websiteOrigin;
-  const allowed = new Set(['/v1/health','/v1/snapshot','/v1/events','/v1/run','/v1/stop','/v1/disconnect','/v1/reset','/v1/sessions','/v1/sources','/v1/bind','/v1/unbind','/v1/protocol','/v1/ui/ack','/v1/follow','/v1/tool/detail','/v1/files/search','/v1/session/new','/v1/questions','/v1/question/reply','/v1/question/reject','/v1/approvals','/v1/approval/reply','/v1/codex/desktop','/v1/codex/desktop/restart']);
+  const allowed = new Set(['/v1/health','/v1/snapshot','/v1/events','/v1/run','/v1/stop','/v1/disconnect','/v1/reset','/v1/sessions','/v1/sources','/v1/bind','/v1/unbind','/v1/protocol','/v1/ui/ack','/v1/follow','/v1/tool/detail','/v1/media/image','/v1/files/search','/v1/session/new','/v1/questions','/v1/question/reply','/v1/question/reject','/v1/approvals','/v1/approval/reply','/v1/codex/desktop','/v1/qwen/desktop','/v1/codex/desktop/restart','/v1/qwen/desktop/ensure','/v1/opencode/prepare']);
   const send = value => {try{parent?.postMessage({ scope:'km-agent/window', state, ...value }, websiteOrigin);}catch{}};
   const fail = message => { title.textContent='连接未完成';status.textContent=message;send({type:'failure',message}); };
   try { const url=new URL(websiteOrigin);if(url.origin!==websiteOrigin||!['http:','https:'].includes(url.protocol)||!parent||!/^[\w-]{43}$/.test(state||''))throw Error(); }

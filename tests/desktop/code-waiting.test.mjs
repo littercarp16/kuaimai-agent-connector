@@ -85,13 +85,16 @@ test('explicit cancellation discards only the pending request and preserves an e
 test('a retired provider cannot resume a grant or pending request as Codex', async () => {
   const f = fixture();
   f.sessionStorage.setItem('km-agent.code.pending', JSON.stringify({
-    provider: 'opencode', state: 's'.repeat(43), verifier: 'v'.repeat(43), created: Date.now(),
+    provider: 'retired-agent', state: 's'.repeat(43), verifier: 'v'.repeat(43), created: Date.now(),
   }));
   f.sessionStorage.setItem('km-agent.code.direct-grant', JSON.stringify({
-    provider: 'opencode', endpoint: 'http://127.0.0.1:17653', instanceId: 'instance-1',
+    provider: 'retired-agent', endpoint: 'http://127.0.0.1:17653', instanceId: 'instance-1',
     reconnectToken: 'r'.repeat(43), expiresAt: Date.now() + 60000,
   }));
   assert.equal(f.client.hasSaved(), false);
   await assert.rejects(f.client.connect(), /复制最新连接请求/);
   assert.deepEqual(f.calls, []);
+  const prepared = f.client.prepare({ provider: 'opencode' });
+  assert.match(prepared.url, /provider=opencode/);
+  f.client.close({ discardPending: true });
 });
