@@ -12,6 +12,7 @@ import{loadNativeScopes}from'../runtime/native-scope-config.mjs';
 import { createCodexDesktopManager } from '../runtime/codex-desktop.mjs';
 import { createCodexDockManager } from '../runtime/codex-desktop-dock.mjs';
 import { createOpenCodeServiceManager } from '../runtime/opencode-service.mjs';
+import { createDoubaoServiceManager } from '../runtime/doubao-service.mjs';
 import { loadBootstrapConfig } from '../../skills/km-agent-bridge/scripts/prepare.mjs';
 import{homedir}from'node:os';import{join}from'node:path';
 
@@ -56,8 +57,10 @@ try{
 }catch(error){logger.error('agent.config_failed',{error});codexEnabled=false;console.error('本机来源范围配置无效，已禁用依赖该配置的来源。');}
 const opencodeEnabled=process.env.KM_AGENT_ENABLE_OPENCODE==='1';
 const opencodeServiceManager=opencodeEnabled?createOpenCodeServiceManager():null;
-const adapter=createProductAdapters({adapter:config.adapter,sessionId:config.sessionId,workspace:authorizedWorkspace,codexWorkspace,codexEnabled,qwenEnabled,qwenSessionId:process.env.KM_AGENT_QWEN_SESSION,opencodeEnabled,opencodeWorkspace:authorizedWorkspace,opencodeServiceManager,workBuddyServe},{codex:createCodexAdapter});
-const connector=createConnector({adapter,logger,manualSessionSelection:!!workBuddyServe,opencodeServiceManager,codexDesktop:codexEnabled&&process.platform==='darwin'?createCodexDesktopManager({dock:createCodexDockManager()}):null,enableMultiAgentFollow:true,enableWorkBuddy:true,workBuddyOptions:{workspaceId:'ws_'+createHash('sha256').update(authorizedWorkspace).digest('hex')},allowedOrigins:[origin,...(config.additionalOrigins||[])],autoTrust:config.auto?{origin,sessionId:config.sessionId,allowControl:config.allowControl,followSessions:config.followSessions}:null,pairCode,onPairCode:printCode,publisherKey,onBindings:value=>{bindings=value;void persist().catch(error=>{logger.error('service.persist_failed',{instanceId:connector.instanceId,error});console.error('本地发布状态写入失败；网页会话不受影响，请检查本机目录权限');});}});
+const doubaoEnabled=process.env.KM_AGENT_ENABLE_DOUBAO==='1';
+const doubaoServiceManager=doubaoEnabled?createDoubaoServiceManager():null;
+const adapter=createProductAdapters({adapter:config.adapter,sessionId:config.sessionId,workspace:authorizedWorkspace,codexWorkspace,codexEnabled,qwenEnabled,qwenSessionId:process.env.KM_AGENT_QWEN_SESSION,opencodeEnabled,opencodeWorkspace:authorizedWorkspace,opencodeServiceManager,doubaoEnabled,doubaoWorkspace:authorizedWorkspace,doubaoServiceManager,workBuddyServe},{codex:createCodexAdapter});
+const connector=createConnector({adapter,logger,manualSessionSelection:!!workBuddyServe,opencodeServiceManager,doubaoServiceManager,codexDesktop:codexEnabled&&process.platform==='darwin'?createCodexDesktopManager({dock:createCodexDockManager()}):null,enableMultiAgentFollow:true,enableWorkBuddy:true,workBuddyOptions:{workspaceId:'ws_'+createHash('sha256').update(authorizedWorkspace).digest('hex')},allowedOrigins:[origin,...(config.additionalOrigins||[])],autoTrust:config.auto?{origin,sessionId:config.sessionId,allowControl:config.allowControl,followSessions:config.followSessions}:null,pairCode,onPairCode:printCode,publisherKey,onBindings:value=>{bindings=value;void persist().catch(error=>{logger.error('service.persist_failed',{instanceId:connector.instanceId,error});console.error('本地发布状态写入失败；网页会话不受影响，请检查本机目录权限');});}});
 async function shutdown(code=0) {
   logger.info('service.stopping',{instanceId:connector.instanceId,endpoint});
   await connector.close(); await writeQueue.catch(()=>{});

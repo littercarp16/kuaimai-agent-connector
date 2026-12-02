@@ -10,6 +10,7 @@ import { createCodexAdapter } from '../adapters/codex/codex.mjs';
 import { createCodexDesktopManager } from '../runtime/codex-desktop.mjs';
 import { createQwenDesktopManager } from '../runtime/qwen-desktop.mjs';
 import { createOpenCodeServiceManager } from '../runtime/opencode-service.mjs';
+import { createDoubaoServiceManager } from '../runtime/doubao-service.mjs';
 import { createCodexDockManager } from '../runtime/codex-desktop-dock.mjs';
 import { claimService, listenAvailable, listenDiscoverable } from '../runtime/service-instance.mjs';
 import { validWebOrigin } from '../runtime/web-origin.mjs';
@@ -22,15 +23,18 @@ export function createDesktopHost({ directory, preferredPort = 17653, onChange =
   reconnect = false, direct = false, logger = null,
   workBuddyServe, workBuddyServeManager, sessionOptions,
   opencodeServiceManager,
+  doubaoServiceManager,
   adapterFactory = options => createProductAdapters(options, { codex: createCodexAdapter }),
   qwenDesktopFactory = () => createQwenDesktopManager(),
   opencodeServiceFactory = () => createOpenCodeServiceManager(),
+  doubaoServiceFactory = () => createDoubaoServiceManager(),
   desktopFactory = () => createCodexDesktopManager({ dock: process.platform === 'darwin' ? createCodexDockManager() : null }),
   codexEnabled = process.env.KM_AGENT_DISABLE_CODEX !== '1',
   qwenEnabled = process.env.KM_AGENT_DISABLE_QWEN !== '1',
   opencodeEnabled = process.env.KM_AGENT_DISABLE_OPENCODE !== '1',
+  doubaoEnabled = process.env.KM_AGENT_DISABLE_DOUBAO !== '1',
 } = {}) {
-  let qwenDesktop, opencodeService;
+  let qwenDesktop, opencodeService, doubaoService;
   let connector, release, endpoint, origins = [], pairCode, grants, directGrants, bindings = [], writes = Promise.resolve();
   let log = logger || nullLogger;
   const runtimePath = join(directory, 'connector.json'), pending = new Map();
@@ -70,19 +74,24 @@ export function createDesktopHost({ directory, preferredPort = 17653, onChange =
       log.info('service.starting', { preferredPort, maxBytes: log.maxBytes, backups: log.backups });
       qwenDesktop = qwenEnabled && ['darwin', 'win32'].includes(process.platform) ? qwenDesktopFactory() : null;
       opencodeService = opencodeEnabled ? (opencodeServiceManager || opencodeServiceFactory()) : null;
+      doubaoService = doubaoEnabled ? (doubaoServiceManager || doubaoServiceFactory()) : null;
       const codexWorkspace = join(directory, 'codex-workspace');
       if (codexEnabled) await mkdir(codexWorkspace, { recursive: true, mode: 0o700 });
       const opencodeWorkspace = homedir();
       const opencodeUploadDir = join(directory, 'opencode-uploads');
       if (opencodeEnabled) await mkdir(opencodeUploadDir, { recursive: true, mode: 0o700 });
+      const doubaoWorkspace = homedir();
+      const doubaoUploadDir = join(directory, 'doubao-uploads');
+      if (doubaoEnabled) await mkdir(doubaoUploadDir, { recursive: true, mode: 0o700 });
       const adapter = adapterFactory({ adapter: 'generic', codexSessionScope: 'agent', codexWorkspace, codexEnabled, qwenEnabled,
         opencodeEnabled, opencodeWorkspace, opencodeUploadDir, opencodeServiceManager: opencodeService,
+        doubaoEnabled, doubaoWorkspace, doubaoUploadDir, doubaoServiceManager: doubaoService,
         workBuddyServe: sessionOptions ? createWorkBuddySessionList(sessionOptions) : workBuddyServeManager?.adapter || workBuddyServe });
       const windows = process.platform === 'win32';
       const quote = windows ? value => "'" + value.replaceAll("'", "''") + "'" : value => "'" + value.replaceAll("'", "'\\''") + "'";
       const publisherCommand = (windows ? "& " : "") + [process.execPath, fileURLToPath(new URL('../../publish.mjs', import.meta.url)), '--runtime', runtimePath].map(quote).join(' ');
       connector = createConnector({ adapter, allowedOrigins: origins, pairCode, publisherKey: key, logger: log,
-        publisherCommand, projectIndependentSessions: true, qwenDesktop, workBuddyServeManager, opencodeServiceManager: opencodeService,
+        publisherCommand, projectIndependentSessions: true, qwenDesktop, workBuddyServeManager, opencodeServiceManager: opencodeService, doubaoServiceManager: doubaoService,
         onPairCode: code => { pairCode = code; publish(); },
         onBindings: value => { bindings = value; if (connector && endpoint) void persist(key, connector.instanceId); },
         codexDesktop: codexEnabled && ['darwin', 'win32'].includes(process.platform) ? desktopFactory() : null,

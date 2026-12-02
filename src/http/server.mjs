@@ -23,7 +23,7 @@ const fail=(status,message)=>{throw new Failure(status,message);};
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
 const equal=(a,b)=>{const x=Buffer.from(String(a)),y=Buffer.from(String(b));return x.length===y.length&&timingSafeEqual(x,y);};
 
-export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'],pairCode=String(randomInt(100000,1000000)),onPairCode=()=>{},publisherKey=randomBytes(32).toString('base64url'),publisherCommand=null,onBindings=()=>{},autoTrust=null,now=Date.now,enableWorkBuddy=false,workBuddyOptions={},enableMultiAgentFollow=false,codexDesktop=null,qwenDesktop=null,workBuddyServeManager=null,opencodeServiceManager=null,desktopConnect=null,projectIndependentSessions=false,manualSessionSelection=projectIndependentSessions,logger=nullLogger}={}) {
+export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'],pairCode=String(randomInt(100000,1000000)),onPairCode=()=>{},publisherKey=randomBytes(32).toString('base64url'),publisherCommand=null,onBindings=()=>{},autoTrust=null,now=Date.now,enableWorkBuddy=false,workBuddyOptions={},enableMultiAgentFollow=false,codexDesktop=null,qwenDesktop=null,workBuddyServeManager=null,opencodeServiceManager=null,doubaoServiceManager=null,desktopConnect=null,projectIndependentSessions=false,manualSessionSelection=projectIndependentSessions,logger=nullLogger}={}) {
   if(!adapter?.health)throw Error('需要 Agent 适配器');
   const origins=new Set();for(const origin of allowedOrigins)allowOrigin(origin);
   if(autoTrust&&(!origins.has(autoTrust.origin)||!/^http:\/\/127\.0\.0\.1:\d+$/.test(autoTrust.origin)||autoTrust.sessionId!=null&&!/^ses[\w-]+$/.test(autoTrust.sessionId)))throw Error('自动授权必须指定受信loopback来源及有效会话');
@@ -36,7 +36,7 @@ export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'
   const workBuddy=enableWorkBuddy?createWorkBuddyStore({...workBuddyOptions,...(enableMultiAgentFollow?{workspaceId:workBuddyOptions.workspaceId||'ws_'+createHash('sha256').update(process.cwd()).digest('hex')}:{ }),instanceId,publisherKey,now,onOpen:candidate=>{if(enableMultiAgentFollow)follow.offer({...candidate,reason:'task-open'});},onChange:()=>{for(const client of clients.values())if(client.active){push(client);follow.tick(client);}}}):null;
   const isWorkBuddyTask=hub=>hub?.session.provider==='workbuddy'&&hub.session.source?.nativeSession===false;
   const isWorkBuddy=client=>isWorkBuddyTask(client.hub);
-  const publicHealth=(origin)=>({service:'kuaimai-agent-connector',protocolVersion:2,interactionProtocol:PROTOCOL,instanceId,mode:'shared',agent,adapter:adapter.descriptor||{id:'unknown',status:'native'},capabilities:{projectIndependentSessions,qwenDesktopPreparation:Boolean(qwenDesktop),openCodePreparation:Boolean(opencodeServiceManager),workBuddyDesktopPreparation:Boolean(workBuddyServeManager),workBuddyWebStart:Boolean(workBuddyServeManager),codexDesktopRestart:Boolean(codexDesktop),codexDesktopDockPersistence:codexDesktop?.capabilities?.dockPersistence===true,multiAgentFollow:enableMultiAgentFollow,autoHandshake:Boolean(autoTrust&&autoTrust.origin===origin),workbuddyPublish:Boolean(workBuddy),newSession:typeof adapter.createSharedSession==='function',workspaceFiles:typeof adapter.searchWorkspaceFiles==='function',attachments:typeof adapter.sendShared==='function',nativeQuestions:typeof adapter.listQuestions==='function'&&typeof adapter.replyQuestion==='function'&&typeof adapter.rejectQuestion==='function',followSessions:typeof adapter.watchRelevantSessions==='function',toolDetails:true,toolDetailFetch:typeof adapter.readToolDetail==='function',uiCommands:true,uiReceipts:true,demo:true,submitPrompt:agent.ready&&(typeof adapter.sendShared==='function'||typeof adapter.send==='function'),sharedSession:typeof adapter.bindSession==='function',nativeEvents:typeof adapter.watch==='function',cancelRun:typeof adapter.interruptShared==='function'||typeof adapter.interrupt==='function',previewArtifacts:true,businessWrite:false}});
+  const publicHealth=(origin)=>({service:'kuaimai-agent-connector',protocolVersion:2,interactionProtocol:PROTOCOL,instanceId,mode:'shared',agent,adapter:adapter.descriptor||{id:'unknown',status:'native'},capabilities:{projectIndependentSessions,qwenDesktopPreparation:Boolean(qwenDesktop),openCodePreparation:Boolean(opencodeServiceManager),doubaoPreparation:Boolean(doubaoServiceManager),workBuddyDesktopPreparation:Boolean(workBuddyServeManager),workBuddyWebStart:Boolean(workBuddyServeManager),codexDesktopRestart:Boolean(codexDesktop),codexDesktopDockPersistence:codexDesktop?.capabilities?.dockPersistence===true,multiAgentFollow:enableMultiAgentFollow,autoHandshake:Boolean(autoTrust&&autoTrust.origin===origin),workbuddyPublish:Boolean(workBuddy),newSession:typeof adapter.createSharedSession==='function',workspaceFiles:typeof adapter.searchWorkspaceFiles==='function',attachments:typeof adapter.sendShared==='function',nativeQuestions:typeof adapter.listQuestions==='function'&&typeof adapter.replyQuestion==='function'&&typeof adapter.rejectQuestion==='function',followSessions:typeof adapter.watchRelevantSessions==='function',toolDetails:true,toolDetailFetch:typeof adapter.readToolDetail==='function',uiCommands:true,uiReceipts:true,demo:true,submitPrompt:agent.ready&&(typeof adapter.sendShared==='function'||typeof adapter.send==='function'),sharedSession:typeof adapter.bindSession==='function',nativeEvents:typeof adapter.watch==='function',cancelRun:typeof adapter.interruptShared==='function'||typeof adapter.interrupt==='function',previewArtifacts:true,businessWrite:false}});
   async function checkHealth(){if(healthPromise)return healthPromise;if(healthAt&&now()-healthAt<5000)return agent;healthPromise=Promise.resolve().then(()=>adapter.health()).then(value=>{agent={ready:value.ready===true,version:typeof value.version==='string'?value.version:null,message:String(value.message||'').slice(0,180)};healthAt=now();return agent;}).catch(error=>{logger.error('agent.health_failed',{instanceId,error});agent={ready:false,version:null,message:'本地 Agent 状态检查失败'};return agent;}).finally(()=>{healthPromise=null;});return healthPromise;}
   const nativeFor=client=>client.hub?.adapter||adapter;
   const agentFor=client=>adapter.agentFor&&client.hub?adapter.agentFor(nativeFor(client)):agent;
@@ -109,7 +109,7 @@ export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'
       if(provider==='codex'&&error?.code==='CODEX_THREAD_IN_USE'){
         fail(409,'该 Codex 会话仍在另一个客户端打开。请在那里关闭这条会话，在 TUI 续接后再绑定。');
       }
-      const label=provider==='codex'?'Codex':provider==='qwen'?'千问办公':provider==='opencode'?'OpenCode':'本地 Agent';
+      const label=provider==='codex'?'Codex':provider==='qwen'?'千问办公':provider==='opencode'?'OpenCode':provider==='doubao'?'豆包工作':'本地 Agent';
       fail(503,`${label} 原生事件通道未就绪，原会话保留`);
     }
     if(!authorized()){if(client.pendingHub===hub)client.pendingHub=null;if(client.hub!==hub&&!client.subscriptions?.has(hub.session.id))await release(client,hub);else hub.pending.delete(client);fail(401,'授权或跟随设置已变化');}
@@ -307,8 +307,22 @@ export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'
         follow.init(client,false);clients.set(token,client);connected(client);requestLog.client(client);code=String(randomInt(100000,1000000));codeExpires=now()+10*60e3;onPairCode(code);
         await checkHealth();return json(res,200,{ok:true,data:{token,expiresAt:client.expires,snapshot:snapshot(client)}});
       }
-      if(!['/v1/snapshot','/v1/events','/v1/run','/v1/demo','/v1/stop','/v1/disconnect','/v1/reset','/v1/sessions','/v1/sources','/v1/bind','/v1/unbind','/v1/protocol','/v1/ui/ack','/v1/follow','/v1/tool/detail','/v1/media/image','/v1/files/search','/v1/session/new','/v1/questions','/v1/question/reply','/v1/question/reject','/v1/approvals','/v1/approval/reply','/v1/codex/desktop','/v1/codex/desktop/restart','/v1/qwen/desktop','/v1/qwen/desktop/ensure','/v1/opencode/prepare'].includes(req.url))fail(404,'接口不存在');
+      if(!['/v1/snapshot','/v1/events','/v1/run','/v1/demo','/v1/stop','/v1/disconnect','/v1/reset','/v1/sessions','/v1/sources','/v1/bind','/v1/unbind','/v1/protocol','/v1/ui/ack','/v1/follow','/v1/tool/detail','/v1/media/image','/v1/files/search','/v1/session/new','/v1/questions','/v1/question/reply','/v1/question/reject','/v1/approvals','/v1/approval/reply','/v1/codex/desktop','/v1/codex/desktop/restart','/v1/qwen/desktop','/v1/qwen/desktop/ensure','/v1/opencode/prepare','/v1/doubao/prepare'].includes(req.url))fail(404,'接口不存在');
       const client=authenticate(req,origin);requestLog.client(client);
+      if(req.url==='/v1/doubao/prepare'){
+        if(!doubaoServiceManager)fail(404,'豆包工作自动准备未启用，请更新本机连接器');
+        if(req.method==='GET')return json(res,200,{ok:true,data:await doubaoServiceManager.readPreparation()});
+        if(req.method!=='POST')fail(405,'请求方法不支持');
+        const input=await body(req,['instanceId','action']);
+        if(input.instanceId!==instanceId)fail(409,'连接器实例已变化，请重新连接');
+        const action=input.action||'ensure';
+        if(!['ensure','login','cancel'].includes(action))fail(400,'豆包准备操作参数无效');
+        const assertAllowed=()=>{if(closed||!client.active||client.expires<now())fail(401,'豆包工作准备授权已失效');};
+        rate(origin+':doubao-prepare',20);
+        if(action==='login')return json(res,202,{ok:true,data:doubaoServiceManager.startLogin({assertAllowed})});
+        if(action==='cancel')return json(res,200,{ok:true,data:doubaoServiceManager.cancelLogin()});
+        return json(res,202,{ok:true,data:doubaoServiceManager.ensure({assertAllowed})});
+      }
       if(req.url==='/v1/opencode/prepare'){
         if(!opencodeServiceManager)fail(404,'OpenCode 自动准备未启用，请更新本机连接器');
         if(req.method==='GET')return json(res,200,{ok:true,data:await opencodeServiceManager.readPreparation()});
@@ -360,7 +374,7 @@ export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'
       }
       if(['/v1/files/search','/v1/session/new'].includes(req.url)&&req.method==='POST'){
         const originalHub=client.hub,native=nativeFor(client),epoch=client.bindingEpoch,input=await body(req,req.url==='/v1/files/search'?['sessionId','query']:['sessionId','requestId','provider','instanceId','allowControl','operation']);
-        if(req.url==='/v1/session/new'&&['codex','qwen','workbuddy','opencode'].includes(input.provider)){
+        if(req.url==='/v1/session/new'&&['codex','qwen','workbuddy','opencode','doubao'].includes(input.provider)){
           const provider=input.provider, wb=provider==='workbuddy';
           const selected=adapter.forProvider?.(provider) || (adapter.descriptor?.id===provider ? adapter : null);
           if(Object.hasOwn(input,'sessionId'))fail(400,'新建会话请求字段不符合约定');
@@ -462,7 +476,13 @@ export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'
         const sources=[...(adapter.sourceDiagnostics?.()||[primarySource]),...(workBuddy?[{provider:'workbuddy',status:'available',adapter:WORKBUDDY_ADAPTER,capabilities:WORKBUDDY_CAPABILITIES}]:[])];
         if(projectIndependentSessions){
           for(const source of sources){
-            if(['codex','qwen','opencode'].includes(source.provider))source.sessionCreation=source.status==='available'&&source.capabilities?.newSession===true&&source.capabilities?.submitPrompt===true;
+            if(['codex','qwen','opencode','doubao'].includes(source.provider))source.sessionCreation=source.status==='available'&&source.capabilities?.newSession===true&&source.capabilities?.submitPrompt===true;
+          }
+        }
+        if(doubaoServiceManager){
+          const source=sources.find(item=>item.provider==='doubao'&&item.adapter?.status==='native');
+          if(source){
+            source.preparation=doubaoServiceManager.readPreparation ? await doubaoServiceManager.readPreparation() : doubaoServiceManager.status();
           }
         }
         if(opencodeServiceManager){
@@ -517,7 +537,8 @@ export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'
           if(req.url==='/v1/demo')fail(409,'共享会话不插入模拟过程；解除绑定后可单独体验演示');
           if(!client.canControl)fail(403,'此绑定仅可观察，尚未授权网页输入');
           const assertSubmissionCurrent=()=>{if(!client.active||client.expires<now())fail(401,'发送授权已失效');if(client.hub!==originalHub||client.bindingEpoch!==originalEpoch||originalHub.transport!=='connected'||originalHub.transportEpoch!==originalTransportEpoch||client.bindingBusy)fail(409,'发送所属来源或原生连接已变化');if(!client.canControl)fail(403,'网页控制授权已撤回');};
-          try{assertSubmissionCurrent();const receipt=await originalHub.submit(client,value,{assertCurrent:assertSubmissionCurrent});assertSubmissionCurrent();return json(res,202,{ok:true,data:receipt});}catch(error){requestLog.error(error);if(error?.code==='NOT_SUBMITTED'&&error.reason==='native_prompt_whitespace')fail(409,'千问当前接口会移除消息首尾空白，本条消息未发送。请确认并调整输入后再发送。');if(error?.code==='NOT_SUBMITTED'&&error.reason==='page_context_unsupported')fail(409,'千问当前接口尚不支持独立页面上下文，本条消息未发送。');if(error?.code==='NOT_SUBMITTED'&&error.reason==='busy')fail(409,'千问办公本轮仍在运行，消息未发送。请等本轮结束后再发送。');if(error?.code==='NOT_SUBMITTED')fail(409,'发送前会话或控制授权已变化，本条消息未提交；请核对后再操作');fail(409,'需求提交未获完整确认，不会自动重发；请核验本地会话');}
+          const busyLabel=nativeFor(client).descriptor?.id==='doubao'?'豆包工作':nativeFor(client).descriptor?.id==='opencode'?'OpenCode':'千问办公';
+          try{assertSubmissionCurrent();const receipt=await originalHub.submit(client,value,{assertCurrent:assertSubmissionCurrent});assertSubmissionCurrent();return json(res,202,{ok:true,data:receipt});}catch(error){requestLog.error(error);if(error?.code==='NOT_SUBMITTED'&&error.reason==='native_prompt_whitespace')fail(409,'千问当前接口会移除消息首尾空白，本条消息未发送。请确认并调整输入后再发送。');if(error?.code==='NOT_SUBMITTED'&&error.reason==='page_context_unsupported')fail(409,'千问当前接口尚不支持独立页面上下文，本条消息未发送。');if(error?.code==='NOT_SUBMITTED'&&error.reason==='busy')fail(409,`${busyLabel}本轮仍在运行，消息未发送。请等本轮结束后再发送。`);if(error?.code==='NOT_SUBMITTED')fail(409,'发送前会话或控制授权已变化，本条消息未提交；请核对后再操作');fail(409,'需求提交未获完整确认，不会自动重发；请核验本地会话');}
         }
         if(value.uploads?.length||value.references?.length)fail(409,'附件只支持已绑定的原生共享会话');
         if(req.url==='/v1/run'&&(typeof adapter.createSession!=='function'||typeof adapter.send!=='function'))fail(409,'请先选择 Agent 并绑定原生会话');
@@ -539,6 +560,6 @@ export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'
   });
   server.requestTimeout=10000;server.headersTimeout=10000;
   const leaseTimer=setInterval(()=>{revokeExpired();workBuddy?.sweep();},10000);leaseTimer.unref();
-  async function close(){if(closed)return;closed=true;desktopConnect?.clear();desktopConnect?.direct?.clear();follow.close();clearInterval(leaseTimer);await codexDesktop?.close();await qwenDesktop?.close();await opencodeServiceManager?.close?.();for(const client of clients.values()){disconnected(client,'service_stopped');client.abort?.abort();clearTimeout(client.timer);if(client.run?.sessionId&&BUSY.has(client.run?.status))void adapter.interrupt?.(client.run?.sessionId).catch(()=>{});client.active=false;}const active=[...hubs.values()].map(retireHub);hubs.clear();await Promise.all([...active,...cleanups]);workBuddy?.close();await adapter.close?.();for(const res of streams)res.end();if(server.listening){const stopped=new Promise(resolve=>server.close(resolve));server.closeAllConnections();await stopped;}}
+  async function close(){if(closed)return;closed=true;desktopConnect?.clear();desktopConnect?.direct?.clear();follow.close();clearInterval(leaseTimer);await codexDesktop?.close();await qwenDesktop?.close();await opencodeServiceManager?.close?.();await doubaoServiceManager?.close?.();for(const client of clients.values()){disconnected(client,'service_stopped');client.abort?.abort();clearTimeout(client.timer);if(client.run?.sessionId&&BUSY.has(client.run?.status))void adapter.interrupt?.(client.run?.sessionId).catch(()=>{});client.active=false;}const active=[...hubs.values()].map(retireHub);hubs.clear();await Promise.all([...active,...cleanups]);workBuddy?.close();await adapter.close?.();for(const res of streams)res.end();if(server.listening){const stopped=new Promise(resolve=>server.close(resolve));server.closeAllConnections();await stopped;}}
   return {server,close,instanceId,allowOrigin,revokeOrigin};
 }

@@ -110,7 +110,7 @@ export async function runService({ origin, directory = sharedDirectory(), port =
   let server, closing = false, shutdownRequested = false, ownsControlSocket = false, browserSetup;
   const publicStatus = requestedOrigin => {
     const { endpoint, instanceId, state, origins } = host.status();
-    return { version: VERSION, controlProtocol: CONTROL_PROTOCOL, endpoint, instanceId, state: shutdownRequested ? 'stopping' : state, origin: requestedOrigin ?? origins[0] ?? null, origins, pid: process.pid, loginStartup: false, qwenDesktopPreparation: true, openCodePreparation: true, workBuddyDesktopPreparation: !!workBuddyServeManager, workBuddySessionSelection: true, workBuddyWebFetchApproval: true, workBuddyBashMode: workBuddyServeManager?.bashMode ?? 'external', logging: logger.status() };
+    return { version: VERSION, controlProtocol: CONTROL_PROTOCOL, endpoint, instanceId, state: shutdownRequested ? 'stopping' : state, origin: requestedOrigin ?? origins[0] ?? null, origins, pid: process.pid, loginStartup: false, qwenDesktopPreparation: true, openCodePreparation: true, doubaoPreparation: true, workBuddyDesktopPreparation: !!workBuddyServeManager, workBuddySessionSelection: true, workBuddyWebFetchApproval: true, workBuddyBashMode: workBuddyServeManager?.bashMode ?? 'external', logging: logger.status() };
   };
   const fatal = error => logger.error('process.uncaught_exception', { instanceId: host.status().instanceId, error });
   process.on('uncaughtExceptionMonitor', fatal);
