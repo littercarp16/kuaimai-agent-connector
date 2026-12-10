@@ -11,7 +11,7 @@ export function createDoubaoAcpClient({
   platform = process.platform,
   spawnImpl = spawn,
   clientName = 'kuaimai-agent-connector',
-  clientVersion = '0.13.0',
+  clientVersion = '0.13.1',
   onNotification = () => {},
   onPermissionRequest = null,
   onDisconnect = () => {},

@@ -1,6 +1,6 @@
 {
   "name": "kuaimai-agent-connector",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Local Agent bridge for Kuaimai and Lingtong with Doubao, WorkBuddy, Qwen, Codex and OpenCode V2 sessions",
   "license": "UNLICENSED",
   "repository": {

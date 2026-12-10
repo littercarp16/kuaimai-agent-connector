@@ -5,12 +5,25 @@ import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
+export const MIN_DOUBAO_CLI_VERSION = '2.38.0';
 const MAX_QR_BYTES = 256 * 1024;
 const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const missingCliMessage = '未检测到本机豆包 CLI（@bytedance/doubao-cli），请将最新连接请求复制给豆包工作执行后重试。';
+const incompatibleCliMessage = (currentVersion, minVersion = MIN_DOUBAO_CLI_VERSION) =>
+  `检测到本机豆包 CLI 版本过低或不兼容（当前 v${currentVersion}，需要 v${minVersion}+ 且支持 ACP v1），请将最新连接请求复制给豆包工作升级后重试。`;
 
 function parseDoubaoVersion(output) {
-  const match = /(?:doubao\s+)?v?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)\b/i.exec(String(output || ''));
+  const match = /(?:doubao\s+)?v?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)\b/i.exec(String(output || ''));
   return match ? match[1] : null;
+}
+
+export function compareSemver(a, b) {
+  const parts = version => version.split(/[+-]/, 1)[0].split('.').map(Number);
+  const left = parts(a), right = parts(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
+  }
+  return 0;
 }
 
 export function spawnCli(spawnImpl, file, args, { platform = process.platform, ...options } = {}) {
@@ -35,6 +48,7 @@ export async function findDoubaoCli({
   platform = process.platform,
   run = exec,
   statImpl = stat,
+  minVersion = MIN_DOUBAO_CLI_VERSION,
 } = {}) {
   const names = platform === 'win32' ? ['doubao.cmd', 'doubao.exe', 'doubao'] : ['doubao'];
   const candidates = [];
@@ -50,10 +64,11 @@ export async function findDoubaoCli({
       candidates.push(join('/opt/homebrew/bin', name));
     }
   }
-  for (const dir of String(env.PATH || '').split(delimiter).filter(Boolean)) {
+  for (const dir of String(env.PATH || '').split(platform === 'win32' ? ';' : delimiter).filter(Boolean)) {
     for (const name of names) candidates.push(join(dir, name));
   }
   const unique = [...new Set(candidates)];
+  let incompatibleCandidate = null;
   for (const file of unique) {
     const info = await statImpl(file).catch(() => null);
     if (!info?.isFile()) continue;
@@ -64,15 +79,34 @@ export async function findDoubaoCli({
         maxBuffer: 256 * 1024,
       });
       const version = parseDoubaoVersion(`${stdout || ''}\n${stderr || ''}`);
-      if (version) return { path: file, version };
+      if (!version) continue;
+      let compatible = compareSemver(version, minVersion) >= 0;
+      if (compatible) {
+        try {
+          const help = await runCli(run, file, ['acp', '--help'], {
+            platform,
+            timeout: 6000,
+            maxBuffer: 256 * 1024,
+          });
+          compatible = !/unknown command|unrecognized|not a .* command|未知命令|无效命令/i.test(`${help.stdout || ''}\n${help.stderr || ''}`);
+        } catch {
+          compatible = false;
+        }
+      }
+      if (compatible) return { path: file, version };
+      incompatibleCandidate ??= { path: file, version };
     } catch {
       continue;
     }
   }
-  throw Object.assign(
-    Error('未检测到本机豆包 CLI（@bytedance/doubao-cli）。请运行 npm install -g @bytedance/doubao-cli 安装后再试。'),
-    { code: 'DOUBAO_CLI_NOT_FOUND' },
-  );
+  if (incompatibleCandidate) {
+    const { path: cliPath, version: currentVersion } = incompatibleCandidate;
+    throw Object.assign(
+      Error(incompatibleCliMessage(currentVersion, minVersion)),
+      { code: 'DOUBAO_CLI_INCOMPATIBLE', currentVersion, minVersion, cliPath },
+    );
+  }
+  throw Object.assign(Error(missingCliMessage), { code: 'DOUBAO_CLI_NOT_FOUND', minVersion });
 }
 
 export async function checkDoubaoAuth(cliPath, {
@@ -132,6 +166,9 @@ export function createDoubaoServiceManager({
   let authCheckedAt = 0;
   let authEpoch = 0;
   let checkFlight = null;
+  let checkFlightForced = false;
+  let cliGeneration = 0;
+  let loginAttempt = null;
   let loginProc = null;
   let loginTimer = null;
   let lifetime = new AbortController();
@@ -154,27 +191,41 @@ export function createDoubaoServiceManager({
 
   async function resolveCli() {
     if (cliInfo) return cliInfo;
-    cliInfo = await findCli();
-    return cliInfo;
+    const generation = cliGeneration;
+    const cli = await findCli();
+    if (generation === cliGeneration) cliInfo = cli;
+    return cli;
   }
 
   async function inspect({ force = false } = {}) {
     if (closed) return status();
-    if (loginProc) return status();
+    if (loginAttempt) return status();
     if (!force && preparation.phase === 'ready' && authCheckedAt && now() - authCheckedAt < authCacheTtlMs) {
       return status();
     }
-    if (checkFlight) return checkFlight;
+    if (checkFlight) {
+      if (!force || checkFlightForced) return checkFlight;
+      // A passive check may be using a cached path; refresh after it finishes.
+      await checkFlight;
+      return inspect({ force: true });
+    }
+    const previousCli = cliInfo;
+    if (force) {
+      cliInfo = null;
+      cliGeneration += 1;
+      update({ phase: 'checking', message: '正在检测本机豆包 CLI 与登录状态…' });
+    }
+    checkFlightForced = force;
     checkFlight = (async () => {
       try {
         const cli = await resolveCli();
-        if (closed) return status();
+        if (closed || loginAttempt) return status();
         const auth = await checkAuth(cli.path, { signal: lifetime.signal });
-        if (closed) return status();
+        if (closed || loginAttempt) return status();
         if (auth.authenticated) {
           const wasAuthed = preparation.authenticated === true;
           authCheckedAt = now();
-          if (!wasAuthed) authEpoch += 1;
+          if (!wasAuthed || (previousCli && (previousCli.path !== cli.path || previousCli.version !== cli.version))) authEpoch += 1;
           update({
             phase: 'ready',
             authenticated: true,
@@ -193,18 +244,26 @@ export function createDoubaoServiceManager({
           });
         }
       } catch (error) {
-        if (closed) return status();
+        if (closed || loginAttempt) return status();
         authCheckedAt = 0;
-        if (error?.code === 'DOUBAO_CLI_NOT_FOUND') cliInfo = null;
+        let message = error?.message || '检测本机豆包 CLI 状态失败';
+        if (error?.code === 'DOUBAO_CLI_NOT_FOUND') {
+          cliInfo = null;
+          message = missingCliMessage;
+        } else if (error?.code === 'DOUBAO_CLI_INCOMPATIBLE') {
+          cliInfo = null;
+          message = incompatibleCliMessage(error.currentVersion, error.minVersion);
+        }
         update({
           phase: 'failed',
           authenticated: false,
-          version: cliInfo?.version || null,
-          message: String(error?.message || '检测本机豆包 CLI 状态失败').slice(0, 220),
+          version: error?.code === 'DOUBAO_CLI_INCOMPATIBLE' ? error.currentVersion || null : cliInfo?.version || null,
+          message: String(message).slice(0, 220),
           qrDataUrl: null,
         });
       } finally {
         checkFlight = null;
+        checkFlightForced = false;
       }
       return status();
     })();
@@ -212,23 +271,21 @@ export function createDoubaoServiceManager({
   }
 
   async function readPreparation() {
-    if (closed || checkFlight || loginProc) return status();
+    if (closed || checkFlight || loginAttempt) return status();
     return inspect({ force: false });
   }
 
   function ensure({ assertAllowed = () => {} } = {}) {
     if (closed) throw Error('豆包工作桥接已关闭');
     assertAllowed();
-    if (loginProc) return status();
-    if (preparation.phase === 'ready' && authCheckedAt && now() - authCheckedAt < authCacheTtlMs) {
-      return status();
-    }
+    if (loginAttempt || checkFlightForced) return status();
     update({ phase: 'checking', message: '正在检测本机豆包 CLI 与登录状态…' });
     void inspect({ force: true });
     return status();
   }
 
   function clearLoginProcess() {
+    loginAttempt = null;
     clearTimeout(loginTimer);
     loginTimer = null;
     if (loginProc) {
@@ -241,7 +298,8 @@ export function createDoubaoServiceManager({
   function startLogin({ assertAllowed = () => {} } = {}) {
     if (closed) throw Error('豆包工作桥接已关闭');
     assertAllowed();
-    if (loginProc) return status();
+    if (loginAttempt) return status();
+    const attempt = loginAttempt = Symbol('login');
     authCheckedAt = 0;
     update({
       phase: 'authenticating',
@@ -252,7 +310,7 @@ export function createDoubaoServiceManager({
     void (async () => {
       try {
         const cli = await resolveCli();
-        if (closed) return;
+        if (closed || loginAttempt !== attempt) return;
         assertAllowed();
         const proc = spawnCli(spawnImpl, cli.path, ['login', '--qr=png'], {
           platform,
@@ -341,6 +399,7 @@ export function createDoubaoServiceManager({
           clearTimeout(loginTimer);
           loginTimer = null;
           loginProc = null;
+          loginAttempt = null;
           if (closed || loginSucceeded) return;
           if (code === 0) {
             if (/login_required|未登录|失败|取消|超时/i.test(outputBuf)) {
@@ -358,6 +417,7 @@ export function createDoubaoServiceManager({
           }
         });
       } catch (error) {
+        if (loginAttempt !== attempt) return;
         clearLoginProcess();
         if (!closed) {
           update({

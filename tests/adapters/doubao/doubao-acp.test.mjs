@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { describe, it } from 'node:test';
-import { createDoubaoServiceManager, findDoubaoCli, checkDoubaoAuth } from '../../../src/runtime/doubao-service.mjs';
+import { createDoubaoServiceManager, findDoubaoCli, checkDoubaoAuth, compareSemver, MIN_DOUBAO_CLI_VERSION } from '../../../src/runtime/doubao-service.mjs';
 import { createDoubaoAdapter, doubaoSessionKey, cleanDoubaoUserText } from '../../../src/adapters/doubao/doubao.mjs';
 import { createProductAdapters } from '../../../src/adapters/product-adapters.mjs';
 import { createConnector } from '../../../src/http/server.mjs';
@@ -75,6 +75,162 @@ function createFakeAcpProcess(handlers) {
 }
 
 describe('Doubao CLI runtime service manager', () => {
+  const detection = ({ files = {}, help = 'Usage: doubao acp', ...options } = {}) => findDoubaoCli({
+    home: '/fake-home',
+    platform: 'darwin',
+    env: { PATH: '/fake-global' },
+    statImpl: async file => Object.hasOwn(files, file) ? { isFile: () => true } : null,
+    run: async (file, args) => {
+      if (args[0] === '--version') return { stdout: files[file] };
+      const output = typeof help === 'function' ? help(file) : help;
+      if (output instanceof Error) throw output;
+      return { stdout: '', stderr: output };
+    },
+    ...options,
+  });
+
+  it('reports missing and incompatible versions with the minimum required version', async () => {
+    await assert.rejects(detection(), { code: 'DOUBAO_CLI_NOT_FOUND', minVersion: MIN_DOUBAO_CLI_VERSION });
+    await assert.rejects(detection({ files: { '/fake-global/doubao': 'doubao 2.10.0' } }), {
+      code: 'DOUBAO_CLI_INCOMPATIBLE', currentVersion: '2.10.0',
+      minVersion: MIN_DOUBAO_CLI_VERSION, cliPath: '/fake-global/doubao',
+    });
+    assert.equal(compareSemver('2.9.0', '2.38.0'), -1);
+    assert.equal(compareSemver('2.38.0-beta+build', '2.38.0'), 0);
+    assert.equal(compareSemver('3.0.0', '2.38.0'), 1);
+  });
+
+  it('rejects sufficiently new CLIs that do not support ACP', async () => {
+    for (const help of ['unknown command: acp', '未知命令', Error('acp failed')]) {
+      await assert.rejects(detection({ files: { '/fake-global/doubao': '2.38.4' }, help }), {
+        code: 'DOUBAO_CLI_INCOMPATIBLE', currentVersion: '2.38.4',
+      });
+    }
+  });
+
+  it('skips incompatible overrides and user binaries to find a compatible PATH candidate', async () => {
+    const files = {
+      '/old/doubao': '2.10.0',
+      '/fake-home/.local/bin/doubao': '2.38.4',
+      '/fake-global/doubao': '2.39.0',
+    };
+    assert.deepEqual(await detection({
+      files,
+      env: { KM_AGENT_DOUBAO_BIN: '/old/doubao', PATH: '/fake-global' },
+      help: file => file === '/fake-home/.local/bin/doubao' ? 'unknown command: acp' : 'Usage: doubao acp',
+    }), { path: '/fake-global/doubao', version: '2.39.0' });
+  });
+
+  it('splits Windows PATH on semicolons and probes the discovered command shim', async () => {
+    const path = join('/second', 'doubao.cmd');
+    const calls = [];
+    const cli = await findDoubaoCli({
+      env: { PATH: '/first;/second' },
+      home: '/fake-home',
+      platform: 'win32',
+      statImpl: async file => file === path ? { isFile: () => true } : null,
+      run: async (bin, args, opts) => {
+        calls.push({ bin, args, opts });
+        return { stdout: 'doubao 2.38.4' };
+      },
+    });
+    assert.deepEqual(cli, { path, version: '2.38.4' });
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0].args.slice(-2), [path, '--version']);
+    assert.deepEqual(calls[1].args.slice(-3), [path, 'acp', '--help']);
+    assert.ok(calls.every(call => /cmd\.exe$/i.test(call.bin) && call.opts.shell === false));
+  });
+
+  it('reports failed on passive inspection and explicit ensure with connection-request guidance', async t => {
+    for (const version of [null, '2.10.0']) {
+      const manager = createDoubaoServiceManager({
+        findCli: () => detection({ files: version ? { '/fake-global/doubao': version } : {} }),
+        checkAuth: async () => assert.fail('must not check auth for an unavailable CLI'),
+        spawnImpl: () => assert.fail('must not spawn a process to prepare an unavailable CLI'),
+      });
+      t.after(() => manager.close());
+      const expected = version
+        ? '检测到本机豆包 CLI 版本过低或不兼容（当前 v2.10.0，需要 v2.38.0+ 且支持 ACP v1），请将最新连接请求复制给豆包工作升级后重试。'
+        : '未检测到本机豆包 CLI（@bytedance/doubao-cli），请将最新连接请求复制给豆包工作执行后重试。';
+      const passive = await manager.inspect();
+      assert.equal(passive.phase, 'failed');
+      assert.equal(passive.message, expected);
+      const checking = manager.ensure();
+      assert.equal(checking.phase, 'checking');
+      assert.equal(checking.message, '正在检测本机豆包 CLI 与登录状态…');
+      const refreshed = await manager.inspect();
+      assert.equal(refreshed.phase, 'failed');
+      assert.equal(refreshed.authenticated, false);
+      assert.equal(refreshed.message, expected);
+    }
+  });
+
+  it('rediscovers an upgraded, removed, and reinstalled CLI on explicit refresh without restarting the bridge', async t => {
+    const files = { '/fake-global/doubao': '2.38.4' };
+    let finds = 0;
+    const authPaths = [];
+    const manager = createDoubaoServiceManager({
+      findCli: () => { finds += 1; return detection({ files }); },
+      checkAuth: async path => { authPaths.push(path); return { authenticated: true }; },
+    });
+    t.after(() => manager.close());
+    assert.equal((await manager.inspect()).version, '2.38.4');
+    assert.equal((await manager.readPreparation()).phase, 'ready');
+    assert.equal(finds, 1);
+    const epoch = manager.authEpoch();
+
+    files['/fake-global/doubao'] = '2.39.0';
+    assert.equal(manager.ensure().phase, 'checking');
+    assert.equal((await manager.inspect()).version, '2.39.0');
+    assert.equal(manager.authEpoch(), epoch + 1);
+    assert.equal(finds, 2);
+
+    delete files['/fake-global/doubao'];
+    const removed = await manager.inspect({ force: true });
+    assert.equal(removed.phase, 'failed');
+    assert.equal(removed.version, null);
+    assert.match(removed.message, /未检测到本机豆包 CLI/);
+    assert.equal(finds, 3);
+    assert.equal(authPaths.length, 2);
+
+    files['/fake-home/.local/bin/doubao'] = '2.40.0';
+    assert.equal(manager.ensure().phase, 'checking');
+    const reinstalled = await manager.inspect();
+    assert.equal(reinstalled.phase, 'ready');
+    assert.equal(reinstalled.version, '2.40.0');
+    assert.equal((await manager.getCliPath()).path, '/fake-home/.local/bin/doubao');
+    assert.equal(authPaths.at(-1), '/fake-home/.local/bin/doubao');
+    assert.equal(finds, 4);
+  });
+
+  it('forces fresh CLI discovery even when a passive auth check is already running', async t => {
+    const files = { '/fake-global/doubao': '2.38.4' };
+    let finds = 0;
+    let releaseAuth;
+    let authCalls = 0;
+    const manager = createDoubaoServiceManager({
+      findCli: () => { finds += 1; return detection({ files }); },
+      checkAuth: async () => {
+        if (++authCalls === 2) return new Promise(resolve => { releaseAuth = resolve; });
+        return { authenticated: true };
+      },
+    });
+    t.after(() => manager.close());
+    await manager.inspect();
+    manager.invalidateAuth();
+    const passive = manager.inspect();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof releaseAuth, 'function');
+    files['/fake-global/doubao'] = '2.39.0';
+    const refreshed = manager.inspect({ force: true });
+    const concurrent = manager.inspect({ force: true });
+    releaseAuth({ authenticated: true });
+    await passive;
+    assert.equal((await refreshed).version, '2.39.0');
+    assert.equal((await concurrent).version, '2.39.0');
+    assert.equal(finds, 2);
+  });
+
   it('discovers doubao CLI on Windows via cmd.exe without shell=true', async () => {
     const calls = [];
     const cli = await findDoubaoCli({
@@ -179,6 +335,64 @@ describe('Doubao CLI runtime service manager', () => {
 });
 
 describe('Doubao ACP native adapter & HTTP connector integration', () => {
+  it('allows high-frequency Doubao preparation polling while preserving per-origin and write rate limits', async t => {
+    const origin = 'http://127.0.0.1:4173';
+    let now = 1000000;
+    const preparation = { phase: 'authenticating', authenticated: false, version: '2.38.4', qrDataUrl: null };
+    const connector = createConnector({
+      adapter: { health: async () => ({ ready: true }) },
+      allowedOrigins: [origin],
+      autoTrust: { origin },
+      now: () => now,
+      doubaoServiceManager: {
+        readPreparation: async () => preparation,
+        ensure: ({ assertAllowed }) => { assertAllowed(); return preparation; },
+      },
+    });
+    t.after(() => connector.close());
+    await new Promise(resolve => connector.server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${connector.server.address().port}`;
+    let token;
+    const api = async (path, body) => {
+      const res = await fetch(base + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          Origin: origin,
+          'X-Km-Agent': '1',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      return { status: res.status, data: await res.json() };
+    };
+    const handshake = await api('/v1/handshake', {});
+    assert.equal(handshake.status, 200);
+    token = handshake.data.data.token;
+    now += 60000; // Count polling and health checks in a fresh, fixed minute.
+
+    for (let i = 1; i <= 220; i += 1) {
+      const poll = await api('/v1/doubao/prepare');
+      assert.equal(poll.status, 200, `poll ${i}`);
+      assert.equal(poll.data.data.phase, 'authenticating');
+    }
+    assert.equal((await api('/v1/health')).status, 200);
+    for (let i = 222; i <= 600; i += 1) {
+      assert.equal((await api('/v1/doubao/prepare')).status, 200, `request ${i}`);
+    }
+    assert.equal((await api('/v1/doubao/prepare')).status, 429, 'request 601');
+    assert.equal((await api('/v1/health')).status, 429);
+
+    now += 60000;
+    assert.equal((await api('/v1/health')).status, 200);
+    const action = { instanceId: connector.instanceId, action: 'ensure' };
+    for (let i = 1; i <= 20; i += 1) {
+      assert.equal((await api('/v1/doubao/prepare', action)).status, 202);
+    }
+    assert.equal((await api('/v1/doubao/prepare', action)).status, 429);
+    assert.equal((await api('/v1/doubao/prepare')).status, 200, 'POST rate limit does not block polling');
+  });
+
   it('supports session list, create, reload, uploads, tool details, approvals, and cancel over HTTP', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'km-doubao-test-'));
     const uploadDir = join(tempDir, 'doubao-uploads');

@@ -254,7 +254,7 @@ export function createConnector({adapter,allowedOrigins=['http://127.0.0.1:4173'
       if(!origins.has(origin)&&!(desktopConnect&&origin===localEndpoint))fail(403,'本地连接器不接受此来源');
       res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');
       if(req.method==='OPTIONS'){res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization, X-Km-Agent');res.setHeader('Access-Control-Allow-Private-Network','true');res.writeHead(204);res.end();return;}
-      rate(origin+':requests',180);
+      rate(origin+':requests',600);
       if(req.url==='/v1/connect/discover'&&req.method==='GET'){
         if(!desktopConnect?.direct)fail(404,'原页面连接入口未启用');
         return json(res,200,{ok:true,data:{service:'kuaimai-agent-connector',transport:'direct/1',endpoint:localEndpoint,instanceId}});

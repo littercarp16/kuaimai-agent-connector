@@ -28,10 +28,19 @@ export async function ensureNpmRuntime({ root = dataRoot(), spec = `${PACKAGE}@$
   let staging;
   try {
     if (await installed()) return packageDir;
-    staging = await mkdtemp(join(installs, '.install-'));
     const windows = process.platform === 'win32';
     const npmArgs = windows ? [join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')] : [];
-    await run(windows ? process.execPath : 'npm', [...npmArgs, 'install','--prefix',staging,'--registry=https://registry.npmjs.org','--ignore-scripts','--no-audit','--no-fund','--package-lock=false','--save-exact',spec], { timeout:180000, maxBuffer:2*1024*1024, shell:false });
+    for (const registry of ['https://registry.npmmirror.com/', 'https://registry.npmjs.org/']) {
+      staging = await mkdtemp(join(installs, '.install-'));
+      try {
+        await run(windows ? process.execPath : 'npm', [...npmArgs, 'install','--prefix',staging,`--registry=${registry}`,'--ignore-scripts','--no-audit','--no-fund','--package-lock=false','--save-exact',spec], { timeout:180000, maxBuffer:2*1024*1024, shell:false });
+        break;
+      } catch (error) {
+        if (registry === 'https://registry.npmjs.org/') throw error;
+        await rm(staging,{recursive:true,force:true});
+        staging = null;
+      }
+    }
     const value = JSON.parse(await readFile(join(staging,'node_modules',PACKAGE,'package.json'),'utf8'));
     if (value.name !== PACKAGE || value.version !== VERSION) throw Error('安装结果与要求的版本不匹配');
     await rename(staging,target); staging=null;
